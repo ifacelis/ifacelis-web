@@ -1,4 +1,7 @@
 {
+  "regions": [
+    "dub1"
+  ],
   "functions": {
     "api/scan.js": {
       "maxDuration": 120
