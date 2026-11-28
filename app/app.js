@@ -6,6 +6,8 @@ const SUPABASE_URL = "https://skkgfwmenvcrfseqqyeg.supabase.co";
 const SUPABASE_KEY = "sb_publishable_mYDsYNXuC769Uh8jF_SiuA_P6ejd7UF";
 const PRICE_FIRST = "3,49 €";
 const PRICE = "4,99 €";
+const PRICE_3M = "9,99 €";
+const PRICE_3M_MES = "3,33 €";
 
 const DEMO = new URLSearchParams(location.search).has("demo");
 const { createClient } = DEMO ? {} : await import("https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.49.4/+esm");
@@ -200,6 +202,7 @@ async function boot() {
   const session = await D.session();
   S.user = session?.user || null;
   if (S.user) await D.loadAll();
+  if (S.plan?.plan && isActive() && !semanaOk() && !DEMO) setTimeout(() => loadSemana(), 1500);
   // Si hay un pago a medias, preguntamos a Stripe el estado real
   if (S.user && S.account?.stripe_customer_id && !isActive() && !DEMO) {
     try { const r = await D.api("/api/sync"); if (r.account) S.account = r.account; } catch {}
@@ -594,8 +597,8 @@ async function analyzingView(st) {
   let k = 0; const t = setInterval(() => { const el = document.getElementById("am"); if (el) el.textContent = msgs[Math.min(++k, msgs.length - 1)]; }, 6000);
   try {
     const stamp = Date.now();
-    const paths = [];
-    for (const s of SHOTS) paths.push(await D.upload(st.shots[s.id], `${st.kind}-${stamp}-${s.id}.jpg`));
+    // Las 3 fotos se suben a la vez (en móvil con mala conexión ahorra bastantes segundos)
+    const paths = await Promise.all(SHOTS.map((s) => D.upload(st.shots[s.id], `${st.kind}-${stamp}-${s.id}.jpg`)));
     const res = await D.api("/api/scan", { kind: st.kind, photos: paths });
     clearInterval(t);
     if (res.retry) {
@@ -725,7 +728,7 @@ function paywall(r) {
 // ---------- Suscribirse (la página de la solución) ----------
 SCREENS.suscribirse = () => {
   if (isActive()) return go("#/hoy");
-  const st = S.ui.sub || (S.ui.sub = { step: "email", email: S.user?.user_metadata?.lead_email || "", mk: !!S.user?.user_metadata?.lead_mk });
+  const st = S.ui.sub || (S.ui.sub = { step: "email", email: S.user?.user_metadata?.lead_email || "", mk: !!S.user?.user_metadata?.lead_mk, plan: "trimestral" });
   const needsEmail = !S.user?.email || S.user?.is_anonymous;
   const r = lastScan()?.result || {};
   const prios = (r.prioridades || []).map((id) => PARAM_NAMES[id] || id);
@@ -744,17 +747,22 @@ SCREENS.suscribirse = () => {
     ${backBtn("#/informe", "Mi informe")}
     <div class="stack" style="gap:6px"><div class="eyebrow">Ifacelis Pro</div><h1>Tu solución <span class="dim">está lista</span></h1>
     ${prios.length ? `<p>Lis ha preparado un plan para trabajar <b>${prios.map(esc).join(", ").toLowerCase()}</b>.</p>` : ""}</div>
+    <div class="card big tint-ink stack" style="gap:10px">
+      <span class="eyebrow" style="color:#CFC6BE">No es una rutina fija</span>
+      <h3 style="color:#F6F1EC;font-size:20px">Tu plan cambia a medida que mejora tu piel</h3>
+      <p class="small" style="color:#D9D1CA">Cada semana revisas tu piel con 3 fotos y Lis ajusta tu plan en 3 fases: <b style="color:#F6F1EC">Corregir → Mejorar → Mantener</b>. Y cada lunes tienes un menú nuevo con su lista de la compra.</p>
+    </div>
     <div class="stack">
       ${[["bottle", "Tu rutina con productos reales", "Mañana y noche, según tu presupuesto: qué producto, cuánto usar (3 gotas, un guisante…) y dónde comprarlo.", "tint-lilac"],
          ["flame", "Racha diaria", "Marca tu rutina, el agua, la comida y el descanso. Cada día cumplido suma.", "tint-rose"],
          ["camera", "Tu evolución en fotos", "Revisión cada semana con 3 fotos y diario de fotos sin límite, con antes y después.", "tint-stone"],
-         ["leaf", "Alimentación y hábitos", "Qué comer más, qué reducir y cuánta agua beber, para tu piel.", "tint-lilac"],
+         ["leaf", "Menú semanal y hábitos", "Un menú nuevo cada lunes con lista de la compra, cuánta agua beber y hábitos para tu piel.", "tint-lilac"],
          ["chat", "Lis responde tus dudas", "Pregúntale lo que quieras sobre tu piel y tus productos.", "tint-rose"],
          ["brush", "Maquillaje, cejas y barba", "Qué te favorece según la forma de tu cara y tu tono.", "tint-stone"]]
         .map(([i, t, d, c]) => `<div class="card row ${c}" style="align-items:flex-start">${icon(i, 24)}<div><h3>${t}</h3><p class="small">${d}</p></div></div>`).join("")}
     </div>
     <div class="card big stack" style="gap:12px">
-      <div><span class="price">${PRICE_FIRST}</span><span class="small"> el primer mes</span><p class="small">Después ${PRICE}/mes. Sin permanencia.</p></div>
+      ${planPicker(st)}
       ${account}
     </div>
     ${legal}</div>`;
@@ -791,14 +799,27 @@ SCREENS.suscribirse = () => {
     catch { toast("Espera un minuto antes de pedir otro código."); }
     setTimeout(() => { rs.disabled = false; }, 30000);
   };
+  $app.querySelectorAll("[data-plan]").forEach((b) => b.onclick = () => { st.plan = b.dataset.plan; render(); });
   const pay = document.getElementById("pay"); if (pay) pay.onclick = checkout;
 };
+
+// Elegir entre 3 meses (recomendado: la piel tarda 8–12 semanas en cambiar) y mensual
+function planPicker(st) {
+  const opt = (id, title, price, sub, tag) => `<button type="button" class="plan-opt ${st.plan === id ? "on" : ""}" data-plan="${id}" aria-pressed="${st.plan === id}">
+      <span class="plan-radio"></span>
+      <span style="flex:1;text-align:left"><b>${title}</b>${tag ? ` <span class="plan-tag">${tag}</span>` : ""}<span class="tiny" style="display:block;margin-top:2px">${sub}</span></span>
+      <b class="plan-price">${price}</b></button>`;
+  return `<div class="stack" style="gap:10px">
+    ${opt("trimestral", "3 meses", PRICE_3M, `${PRICE_3M_MES} al mes · lo que tarda la piel en cambiar`, "Ahorras un 26 %")}
+    ${opt("mensual", "Mensual", PRICE_FIRST, `el primer mes, después ${PRICE}/mes`, "")}
+    <p class="tiny">Sin permanencia: cancelas cuando quieras desde Mi cuenta.</p></div>`;
+}
 
 async function checkout(e) {
   const wd = document.getElementById("wd");
   if (wd && !wd.checked) return toast("Marca la casilla para continuar.");
   const b = e?.currentTarget; if (b) { b.disabled = true; b.textContent = "Abriendo el pago…"; }
-  try { const { url } = await D.api("/api/checkout"); location.href = url; }
+  try { const { url } = await D.api("/api/checkout", { plan: S.ui.sub?.plan === "trimestral" && location.hash.includes("suscribirse") ? "trimestral" : "mensual" }); location.href = url; }
   catch (err) { toast(err.message); if (b) { b.disabled = false; b.textContent = "Desbloquear mi plan"; } }
 }
 
@@ -845,6 +866,7 @@ SCREENS.generando = () => {
       const { plan } = await D.api("/api/plan", { reason });
       S.plan = plan; S.account.plan_dirty = false;
       clearInterval(t); S.ui.generating = false; go("#/plan");
+      if (!semanaOk()) loadSemana(); // así, cuando abra «Alimentación», el menú ya está listo
     } catch (e) {
       clearInterval(t); S.ui.generating = false;
       $app.innerHTML = `<div class="center-screen"><h2>No hemos podido crear tu plan</h2><p>${esc(e.message)}</p><button class="btn small" id="again">Intentar de nuevo</button></div>`;

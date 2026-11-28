@@ -315,3 +315,12 @@ h1 .dim,h2 .dim{font-style:italic;font-weight:400;color:#7A706A}
 .prod-art.photo.fail .fb{display:flex}
 .prod-art.photo:not(.sm){width:76px;height:76px}
 .prod-art.photo.zoom img{transform:scale(1.45)}
+
+/* elegir plan */
+.plan-opt{display:flex;align-items:center;gap:12px;width:100%;padding:14px 16px;border-radius:var(--r-md);border:1.5px solid var(--stone);background:var(--white);cursor:pointer;text-align:left}
+.plan-opt.on{border-color:var(--ink);box-shadow:0 0 0 1px var(--ink)}
+.plan-radio{width:20px;height:20px;border-radius:50%;border:2px solid var(--soft);flex-shrink:0;position:relative}
+.plan-opt.on .plan-radio{border-color:var(--ink)}
+.plan-opt.on .plan-radio::after{content:"";position:absolute;inset:3px;border-radius:50%;background:var(--ink)}
+.plan-price{font-size:18px;white-space:nowrap}
+.plan-tag{display:inline-block;background:var(--ok-bg);color:var(--ok);border-radius:999px;padding:2px 8px;font-size:11px;font-weight:800;vertical-align:1px}
