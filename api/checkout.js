@@ -1,8 +1,28 @@
-// Abre el pago de Stripe: 3,49 € el primer mes (solo la primera vez) y luego 4,99 €/mes
-import { admin, env, handler, json, HttpError, requireUser, getAccount, isActive } from "./_lib/common.js";
+// Abre el pago de Stripe.
+// Mensual: 3,49 € el primer mes (solo la primera vez) y luego 4,99 €/mes.
+// 3 meses: 9,99 € cada 3 meses (sin el descuento del primer mes).
+import { admin, env, handler, json, HttpError, requireUser, getAccount, isActive, readBody } from "./_lib/common.js";
 import { stripe } from "./_lib/stripe.js";
 
+// Precio de 3 meses: se crea una sola vez en Stripe (mismo producto que el mensual) y luego se reutiliza
+const QUARTER_KEY = "ifacelis_pro_3_meses";
+async function quarterlyPrice(s) {
+  const found = await s.prices.list({ lookup_keys: [QUARTER_KEY], active: true, limit: 1 });
+  if (found.data[0]) return found.data[0].id;
+  const monthly = await s.prices.retrieve(env("STRIPE_PRICE_ID"));
+  const product = typeof monthly.product === "string" ? monthly.product : monthly.product.id;
+  const p = await s.prices.create({
+    product, currency: monthly.currency || "eur", unit_amount: 999,
+    recurring: { interval: "month", interval_count: 3 },
+    ...(monthly.tax_behavior && monthly.tax_behavior !== "unspecified" ? { tax_behavior: monthly.tax_behavior } : {}),
+    lookup_key: QUARTER_KEY, nickname: "Ifacelis Pro · 3 meses",
+  });
+  return p.id;
+}
+
 export const POST = handler(async (request) => {
+  const body = await readBody(request).catch(() => ({}));
+  const quarterly = body?.plan === "trimestral";
   const user = await requireUser(request);
   const uid = user.id;
   const account = await getAccount(uid);
@@ -32,9 +52,9 @@ export const POST = handler(async (request) => {
     mode: "subscription",
     customer,
     client_reference_id: uid,
-    line_items: [{ price: env("STRIPE_PRICE_ID"), quantity: 1 }],
-    ...(firstTime && coupon ? { discounts: [{ coupon }] } : { allow_promotion_codes: true }),
-    subscription_data: { metadata: { user_id: uid } },
+    line_items: [{ price: quarterly ? await quarterlyPrice(s) : env("STRIPE_PRICE_ID"), quantity: 1 }],
+    ...(!quarterly && firstTime && coupon ? { discounts: [{ coupon }] } : { allow_promotion_codes: true }),
+    subscription_data: { metadata: { user_id: uid, plan: quarterly ? "trimestral" : "mensual" } },
     locale: "es",
     success_url: `${appUrl}/app/?pago=ok`,
     cancel_url: `${appUrl}/app/?pago=cancelado`,
